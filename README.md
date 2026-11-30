@@ -76,6 +76,12 @@ sudo dnf install ffmpeg
 
 Le presse-papiers de fichiers utilise `wl-copy` (Wayland, paquet `wl-clipboard`) ou `xclip` / `xsel` (X11). Sans ces outils, seul le chemin du fichier est copié.
 
+Sur un écran HiDPI, l'interface se met à l'échelle automatiquement (détection du DPI). Si le résultat ne convient pas, forcez le facteur :
+
+```bash
+ACV_SCALE=1.5 ./lancer.sh
+```
+
 Sur les autres distributions, le code est identique : adaptez simplement les noms de paquets (`python3-tk`, `ffmpeg`).
 
 En plus de la compression et de la vitesse, les versions de bureau permettent d’**éditer** :

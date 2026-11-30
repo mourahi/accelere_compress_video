@@ -163,6 +163,7 @@ def parse_time(text: str) -> float:
 class App(ctk.CTk):
     def __init__(self) -> None:
         super().__init__()
+        self._apply_hidpi_scaling()
         self.title("Compress & Accélère")
         self.geometry("1360x800")
         self.minsize(1180, 720)
@@ -240,6 +241,37 @@ class App(ctk.CTk):
 
         self._build_sidebar(body)
         self._build_preview(body)
+
+    def _apply_hidpi_scaling(self) -> None:
+        """Échelle HiDPI : CustomTkinter ne détecte pas le DPI sous Linux,
+        tout reste en 1× sur un écran HiDPI (boutons et textes minuscules).
+        Surcharge manuelle possible avec la variable d'environnement ACV_SCALE."""
+        raw = os.environ.get("ACV_SCALE", "").strip()
+        scale = 1.0
+        if raw:
+            try:
+                scale = min(4.0, max(0.5, float(raw.replace(",", "."))))
+            except ValueError:
+                scale = 1.0
+        else:
+            try:
+                scale = self.winfo_fpixels("1i") / 96.0
+            except Exception:
+                scale = 1.0
+            if scale < 1.1:
+                # Xwayland/GNOME ne déclare pas toujours le DPI : densité
+                # physique de l'écran (px/mm) en secours.
+                try:
+                    mm = self.winfo_screenmmwidth()
+                    if mm > 100:
+                        estimate = self.winfo_screenwidth() / mm * 25.4 / 96.0
+                        scale = max(scale, round(estimate * 4) / 4)
+                except Exception:
+                    scale = 1.0
+        scale = min(4.0, max(1.0, scale))
+        if scale > 1.05:
+            ctk.set_widget_scaling(scale)
+            ctk.set_window_scaling(scale)
 
     def _accent_btn(self, parent, text, command, width=96, height=34) -> ctk.CTkButton:
         return ctk.CTkButton(
