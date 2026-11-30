@@ -1,10 +1,12 @@
-"""Application Windows pour compresser et accélérer des vidéos MP4."""
+"""Application Windows et Linux pour compresser et accélérer des vidéos MP4."""
 
 from __future__ import annotations
 
 import io
 import os
+import shutil
 import subprocess
+import sys
 import threading
 import time
 import tkinter as tk
@@ -34,6 +36,78 @@ from engine import (
     process_joined,
     process_video,
 )
+
+
+def _open_path(path: Path) -> None:
+    """Ouvre un fichier ou un dossier avec l'application par défaut du système."""
+    target = str(path)
+    try:
+        if os.name == "nt":
+            os.startfile(target)  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", target])
+        else:
+            opener = shutil.which("xdg-open")
+            if opener:
+                subprocess.Popen([opener, target])
+            else:
+                subprocess.Popen(["gio", "open", target])
+    except OSError:
+        pass
+
+
+def _uri_list(paths: list[Path]) -> str:
+    return "\r\n".join(path.resolve().as_uri() for path in paths) + "\r\n"
+
+
+def _copy_files_to_clipboard(paths: list[Path]) -> bool:
+    """Copie de vrais fichiers dans le presse-papiers (Windows et Linux)."""
+    if os.name == "nt":
+        quoted = ", ".join("'" + str(path).replace("'", "''") + "'" for path in paths)
+        try:
+            proc = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    f"Set-Clipboard -LiteralPath {quoted}",
+                ],
+                capture_output=True,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except OSError:
+            return False
+        return proc.returncode == 0
+
+    payload = _uri_list(paths).encode("utf-8")
+    if sys.platform == "darwin":
+        return False
+    commands: list[list[str]] = []
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
+        commands.append(["wl-copy", "--type", "text/uri-list"])
+    if shutil.which("xclip"):
+        commands.append(["xclip", "-selection", "clipboard", "-t", "text/uri-list", "-i"])
+    if shutil.which("xsel"):
+        commands.append(["xsel", "--clipboard", "--input"])
+    for command in commands:
+        try:
+            # Pas de capture : wl-copy / xclip restent en arrière-plan pour servir
+            # le presse-papiers et garderaient sinon les tubes ouverts.
+            proc = subprocess.run(
+                command,
+                input=payload,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if proc.returncode == 0:
+            return True
+    return False
+
 
 VIDEO_TYPES = [
     ("Vidéos", "*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.wmv"),
@@ -88,7 +162,9 @@ def parse_time(text: str) -> float:
 
 class App(ctk.CTk):
     def __init__(self) -> None:
-        super().__init__()
+        # className : rattache la fenêtre à l'entrée du menu (StartupWMClass).
+        super().__init__(className="CompressAccelere")
+        self._apply_hidpi_scaling()
         self.title("Compress & Accélère")
         self.geometry("1360x800")
         self.minsize(1180, 720)
@@ -166,6 +242,37 @@ class App(ctk.CTk):
 
         self._build_sidebar(body)
         self._build_preview(body)
+
+    def _apply_hidpi_scaling(self) -> None:
+        """Échelle HiDPI : CustomTkinter ne détecte pas le DPI sous Linux,
+        tout reste en 1× sur un écran HiDPI (boutons et textes minuscules).
+        Surcharge manuelle possible avec la variable d'environnement ACV_SCALE."""
+        raw = os.environ.get("ACV_SCALE", "").strip()
+        scale = 1.0
+        if raw:
+            try:
+                scale = min(4.0, max(0.5, float(raw.replace(",", "."))))
+            except ValueError:
+                scale = 1.0
+        else:
+            try:
+                scale = self.winfo_fpixels("1i") / 96.0
+            except Exception:
+                scale = 1.0
+            if scale < 1.1:
+                # Xwayland/GNOME ne déclare pas toujours le DPI : densité
+                # physique de l'écran (px/mm) en secours.
+                try:
+                    mm = self.winfo_screenmmwidth()
+                    if mm > 100:
+                        estimate = self.winfo_screenwidth() / mm * 25.4 / 96.0
+                        scale = max(scale, round(estimate * 4) / 4)
+                except Exception:
+                    scale = 1.0
+        scale = min(4.0, max(1.0, scale))
+        if scale > 1.05:
+            ctk.set_widget_scaling(scale)
+            ctk.set_window_scaling(scale)
 
     def _accent_btn(self, parent, text, command, width=96, height=34) -> ctk.CTkButton:
         return ctk.CTkButton(
@@ -1026,26 +1133,14 @@ class App(ctk.CTk):
                 return
             messagebox.showinfo("Copie", "Aucune vidéo à copier. Exportez d'abord, ou ajoutez une vidéo.")
             return
-        quoted = ", ".join("'" + str(path).replace("'", "''") + "'" for path in paths)
-        creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        proc = subprocess.run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                f"Set-Clipboard -LiteralPath {quoted}",
-            ],
-            capture_output=True,
-            creationflags=creationflags,
-        )
-        if proc.returncode != 0:
-            self.clipboard_clear()
-            self.clipboard_append(str(paths[-1]))
-            self.status_text.set("Chemin copié.")
+        if _copy_files_to_clipboard(paths):
+            self.status_text.set("Vidéo copiée. Collez-la dans un dossier (Ctrl+V).")
             return
-        self.status_text.set("Vidéo copiée. Collez-la dans un dossier (Ctrl+V).")
+        # Repli : on copie au moins le chemin (texte) dans le presse-papiers.
+        text = "\n".join(str(path) for path in paths)
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.status_text.set("Chemin copié.")
 
     def _current_settings(self) -> ProcessSettings | None:
         target = self._target_mb()
@@ -1227,7 +1322,7 @@ class App(ctk.CTk):
                     f"{item.source.name} : {item.error}" for item in failed
                 )
             if messagebox.askyesno("Terminé", f"{details}{extra}\n\nOuvrir le dossier de sauvegarde ?"):
-                os.startfile(str(last.parent))
+                _open_path(last.parent)
         elif failed:
             self.last_sources = []
             self.delete_btn.configure(state="disabled")

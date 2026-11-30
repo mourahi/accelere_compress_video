@@ -1,6 +1,6 @@
 # Compress & Accélère
 
-Application pour **compresser** et **accélérer** des vidéos MP4 : version Windows et version web (navigateur / GitHub Pages).
+Application pour **compresser** et **accélérer** des vidéos MP4 : versions Windows et Linux (bureau) et version web (navigateur / GitHub Pages).
 
 ## Version web (GitHub Pages)
 
@@ -50,7 +50,67 @@ Double-cliquez sur `lancer.bat`.
 
 Au premier lancement, l'application installe les dépendances Python et télécharge FFmpeg.
 
-En plus de la compression et de la vitesse, la version Windows permet d’**éditer** :
+## Version Linux (Fedora)
+
+Dans un terminal, à la racine du projet :
+
+```bash
+chmod +x lancer.sh
+./lancer.sh
+```
+
+Le script crée un environnement virtuel `.venv`, installe les dépendances Python puis lance l'application. FFmpeg n'est pas téléchargé sur Linux : il doit être fourni par le système.
+
+Prérequis Fedora :
+
+```bash
+sudo dnf install python3 python3-tkinter ffmpeg
+```
+
+Le FFmpeg complet (libx264 pour l'encodage H.264, filtre `drawtext` pour le texte) vient de RPM Fusion. Si `sudo dnf install ffmpeg` installe seulement `ffmpeg-free` ou si l'encodage H.264 échoue :
+
+```bash
+sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
+sudo dnf install ffmpeg
+```
+
+Le presse-papiers de fichiers utilise `wl-copy` (Wayland, paquet `wl-clipboard`) ou `xclip` / `xsel` (X11). Sans ces outils, seul le chemin du fichier est copié.
+
+Sur un écran HiDPI, l'interface se met à l'échelle automatiquement (détection du DPI). Si le résultat ne convient pas, forcez le facteur :
+
+```bash
+ACV_SCALE=1.5 ./lancer.sh
+```
+
+Sur les autres distributions, le code est identique : adaptez simplement les noms de paquets (`python3-tk`, `ffmpeg`).
+
+## Installer dans le menu des applications (Fedora)
+
+Pour que l'application apparaisse dans la liste des logiciels (vue Activities de GNOME, menu KDE…) avec son icône :
+
+```bash
+./installer.sh
+```
+
+L'installation se fait dans le profil utilisateur, **sans sudo** :
+
+- fichiers et environnement Python : `~/.local/share/CompressAccelere`
+- icône : `~/.local/share/icons/hicolor`
+- entrée de menu : `~/.local/share/applications/compress-accelere.desktop`
+
+Ouvrez ensuite la vue Activities et tapez « Compress », ou lancez :
+
+```bash
+gtk-launch compress-accelere
+```
+
+Pour tout retirer (menu, icône, fichiers) :
+
+```bash
+./installer.sh --uninstall
+```
+
+En plus de la compression et de la vitesse, les versions de bureau permettent d’**éditer** :
 
 - couper le début / la fin, ou garder plusieurs extraits
 - joindre toutes les vidéos en un seul fichier
