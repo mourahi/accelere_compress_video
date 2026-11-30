@@ -28,7 +28,13 @@ def _app_dir() -> Path:
 
 def _vendor_dir() -> Path:
     if getattr(sys, "frozen", False):
-        return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "CompressAccelere" / "ffmpeg"
+        if os.name == "nt":
+            base = Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
+        elif sys.platform == "darwin":
+            base = Path.home() / "Library" / "Application Support"
+        else:
+            base = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share")))
+        return base / "CompressAccelere" / "ffmpeg"
     return _app_dir() / "vendor" / "ffmpeg"
 
 
@@ -234,6 +240,7 @@ def extract_frame_to_path(
     dest.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
         str(tools.ffmpeg),
+        "-y",
         "-hide_banner",
         "-loglevel",
         "error",
@@ -309,12 +316,69 @@ def _uses_source_audio(info: VideoInfo, settings: ProcessSettings) -> bool:
 
 
 def _font_file() -> str | None:
-    windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
-    for name in ("arial.ttf", "segoeui.ttf", "calibri.ttf", "tahoma.ttf"):
-        path = windir / "Fonts" / name
-        if path.exists():
-            return str(path.resolve()).replace("\\", "/")
+    """Renvoie un chemin vers une police TTF connue (Windows ou Linux)."""
+    if os.name == "nt":
+        windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+        for name in ("arial.ttf", "segoeui.ttf", "calibri.ttf", "tahoma.ttf"):
+            path = windir / "Fonts" / name
+            if path.exists():
+                return str(path.resolve()).replace("\\", "/")
+        return None
+    # Linux : on préfère d'abord les polices statiques aux noms prévisibles,
+    # puis Fontconfig (qui connaît les polices réellement installées).
+    search_dirs = [
+        Path("/usr/share/fonts"),
+        Path("/usr/local/share/fonts"),
+        Path.home() / ".fonts",
+        Path.home() / ".local" / "share" / "fonts",
+    ]
+    preferred = (
+        "DejaVuSans.ttf",
+        "DejaVuSans-Bold.ttf",
+        "LiberationSans-Regular.ttf",
+        "FreeSans.ttf",
+        "NotoSans-Regular.ttf",
+        "Ubuntu-R.ttf",
+        "Cantarell-Regular.ttf",
+    )
+    for directory in search_dirs:
+        if not directory.exists():
+            continue
+        try:
+            for ttf in directory.rglob("*.ttf"):
+                if ttf.name in preferred:
+                    return str(ttf.resolve())
+        except OSError:
+            continue
+    try:
+        result = subprocess.run(
+            ["fc-match", "-f", "%{file}"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        candidate = (result.stdout or "").strip()
+        if candidate and Path(candidate).exists():
+            return candidate
+    except (OSError, subprocess.SubprocessError):
+        pass
+    for directory in search_dirs:
+        if not directory.exists():
+            continue
+        try:
+            for ttf in directory.rglob("*.ttf"):
+                return str(ttf.resolve())
+        except OSError:
+            continue
     return None
+
+
+def _escape_filter_value(value: str) -> str:
+    """Échappe une valeur pour la syntaxe des filtres FFmpeg (chemins compris)."""
+    escaped = value.replace("\\", "\\\\")
+    for char in ("'", ":", "[", "]", ",", ";"):
+        escaped = escaped.replace(char, "\\" + char)
+    return escaped
 
 
 def _drawtext_filter(edit: EditSettings) -> str | None:
@@ -339,7 +403,7 @@ def _drawtext_filter(edit: EditSettings) -> str | None:
     ]
     font = _font_file()
     if font:
-        parts.insert(0, f"fontfile={font.replace(':', r'\:')}")
+        parts.insert(0, f"fontfile={_escape_filter_value(font)}")
     return "drawtext=" + ":".join(parts)
 
 
@@ -576,8 +640,9 @@ def _which_tools() -> FFmpegTools | None:
     if ffmpeg and ffprobe:
         return FFmpegTools(Path(ffmpeg), Path(ffprobe))
 
-    local_ff = VENDOR_DIR / "ffmpeg.exe"
-    local_fp = VENDOR_DIR / "ffprobe.exe"
+    exe_suffix = ".exe" if os.name == "nt" else ""
+    local_ff = VENDOR_DIR / f"ffmpeg{exe_suffix}"
+    local_fp = VENDOR_DIR / f"ffprobe{exe_suffix}"
     if local_ff.exists() and local_fp.exists():
         return FFmpegTools(local_ff, local_fp)
     return None
@@ -587,6 +652,31 @@ def ensure_ffmpeg(progress: ProgressCb | None = None) -> FFmpegTools:
     existing = _which_tools()
     if existing:
         return existing
+
+    if os.name != "nt":
+        # Sur Linux / macOS, FFmpeg et FFprobe sont installés par le gestionnaire
+        # de paquets. On évite tout téléchargement pour ne pas utiliser une archive Windows.
+        hint = ""
+        try:
+            with open("/etc/os-release", "r", encoding="utf-8") as fh:
+                release = fh.read().lower()
+        except OSError:
+            release = ""
+        if "fedora" in release or "rhel" in release or "centos" in release:
+            hint = "sudo dnf install ffmpeg"
+        elif "ubuntu" in release or "debian" in release or "mint" in release:
+            hint = "sudo apt install ffmpeg"
+        elif "arch" in release or "manjaro" in release:
+            hint = "sudo pacman -S ffmpeg"
+        elif "opensuse" in release or "suse" in release:
+            hint = "sudo zypper install ffmpeg"
+        elif sys.platform == "darwin":
+            hint = "brew install ffmpeg"
+        else:
+            hint = "Installez FFmpeg avec votre gestionnaire de paquets."
+        raise RuntimeError(
+            f"FFmpeg / FFprobe introuvables. Installez-les puis relancez : {hint}"
+        )
 
     VENDOR_DIR.mkdir(parents=True, exist_ok=True)
     zip_path = VENDOR_DIR / "ffmpeg.zip"
