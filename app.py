@@ -162,7 +162,8 @@ def parse_time(text: str) -> float:
 
 class App(ctk.CTk):
     def __init__(self) -> None:
-        super().__init__()
+        # className : rattache la fenêtre à l'entrée du menu (StartupWMClass).
+        super().__init__(className="CompressAccelere")
         self._apply_hidpi_scaling()
         self.title("Compress & Accélère")
         self.geometry("1360x800")

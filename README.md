@@ -84,6 +84,32 @@ ACV_SCALE=1.5 ./lancer.sh
 
 Sur les autres distributions, le code est identique : adaptez simplement les noms de paquets (`python3-tk`, `ffmpeg`).
 
+## Installer dans le menu des applications (Fedora)
+
+Pour que l'application apparaisse dans la liste des logiciels (vue Activities de GNOME, menu KDE…) avec son icône :
+
+```bash
+./installer.sh
+```
+
+L'installation se fait dans le profil utilisateur, **sans sudo** :
+
+- fichiers et environnement Python : `~/.local/share/CompressAccelere`
+- icône : `~/.local/share/icons/hicolor`
+- entrée de menu : `~/.local/share/applications/compress-accelere.desktop`
+
+Ouvrez ensuite la vue Activities et tapez « Compress », ou lancez :
+
+```bash
+gtk-launch compress-accelere
+```
+
+Pour tout retirer (menu, icône, fichiers) :
+
+```bash
+./installer.sh --uninstall
+```
+
 En plus de la compression et de la vitesse, les versions de bureau permettent d’**éditer** :
 
 - couper le début / la fin, ou garder plusieurs extraits
